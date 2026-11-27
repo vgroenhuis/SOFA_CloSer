@@ -1203,7 +1203,9 @@ def build_gripper(P, gkind):
             else:
                 # A Fin Ray finger hanging from the jaw: the front flank (its gripping face) and the back flank, each
                 # a chain of n hinged segments, meeting at the tip; ribs across, pivoted on the front flank and
-                # pinned to the back flank. Pressed anywhere on its front, the tip curls round the item.
+                # pinned to the back flank (the ribs' pivots as stiff as the flanks' hinges: moulded in one piece,
+                # they keep a hard squeeze from flipping the flanks across). Pressed anywhere on its front, the tip curls
+                # round the item.
                 n_fr = 6
                 Lf = max(float(P['finray_length']), 20.0) * MM
                 wb = max(float(P['finray_base']), 5.0) * MM
@@ -1235,7 +1237,7 @@ def build_gripper(P, gkind):
                             if i < n_fr:  # the rib from this segment's end (pivoted) to the back flank
                                 rib = Qb[i] - Pf[i]
                                 gripper += [f'<body name="{name}R{i}" pos="{_v(seg)}">',
-                                            f'<joint name="{name}R{i}" type="hinge" axis="{_v(t)}" damping="0.0005" '
+                                            f'<joint name="{name}R{i}" type="hinge" axis="{_v(t)}" stiffness="{k_fr:.9g}" damping="{0.02 * k_fr:.9g}" '
                                             f'armature="1e-6"/>',
                                             f'<geom type="capsule" fromto="0 0 0 {_v(rib)}" size="0.001" mass="0.001" '
                                             f'contype="0" conaffinity="0"/>', '</body>']

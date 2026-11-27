@@ -571,7 +571,16 @@ body.viewer .param-note { display: none; }
 }
 #manip-height input { writing-mode: vertical-lr; direction: rtl; width: 30px; height: 34vh; margin: 0; accent-color: #3a5bd9; touch-action: none; }
 #manip-bar.disabled, #manip-height.disabled { opacity: 0.45; }
-#manip-bar.disabled button, #manip-height.disabled input { pointer-events: none; }
+#manip-bar.disabled button, #manip-bar.disabled input, #manip-height.disabled input { pointer-events: none; }
+#manip-bar .manip-grip { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #cfd3da; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#manip-bar .manip-grip span { min-width: 98px; text-align: right; }
+#manip-bar .manip-grip input { width: 130px; margin: 0; accent-color: #2e9e4f; touch-action: none; }
+#manip-sm { max-width: 660px; padding: 8px 12px; font-size: 12px; line-height: 1.45; color: #cfd3da; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; }
+#manip-sm b { color: #fff; font-weight: 600; }
+#manip-sm .manip-sm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#manip-sm .manip-btn { padding: 5px 10px; font-size: 12px; }
+#manip-sm .manip-btn.active { background: #3a5bd9; }
+#manip-sm select { font-size: 12px; max-width: 100%; }
 #viewer.manip-grab canvas { cursor: grab; }
 #viewer.manip-grabbing canvas { cursor: grabbing; }
 #viewer.manip-pick canvas { cursor: pointer; }
@@ -582,6 +591,8 @@ body.viewer .param-note { display: none; }
 	#manip-hint { font-size: 11px; padding: 6px 9px; }
 	#manip-height { left: 6px; padding: 6px 4px; }
 	#manip-height input { height: 26vh; width: 34px; }
+	#manip-bar .manip-grip span { min-width: 0; }
+	#manip-bar .manip-grip input { width: 100px; }
 }
 
 /* First visit: a callout under the play button (the simulation opens paused). */

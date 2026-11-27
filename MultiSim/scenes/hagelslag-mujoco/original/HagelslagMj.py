@@ -702,6 +702,7 @@ class ArmController:
         # a fresh solution for it (`seeds`: the arm's own start guesses) and goes there in joint space.
         self.reconfigure, self.seeds = False, None
         self._reconf = None  # (waypoints, elapsed, durations, goal position, goal quat)
+        self._clock, self._target_seen, self._target_since, self._tried = 0.0, None, 0.0, None
         self.blocked = None  # (the pair of parts that would collide, while it waits short of its target for that)
 
     def _path(self, q_from, q_to):
@@ -742,8 +743,24 @@ class ArmController:
                 return True
         return False
 
+    def _settled_target(self):
+        """By hand: the target has rested at one pose for a moment while the arm waits short of it (and a path there
+        wasn't looked for yet). A target that can be reached may still be behind the arm's way to it (straight from
+        where it's stuck, it would hit itself): then it finds a fresh solution and a path round, as the automatic
+        stocking does."""
+        m = self.motion
+        t = tuple(round(float(v), 4) for v in (m.targetX, m.targetY, m.targetZ, m.roll, m.pitch, m.yaw))
+        if t != self._target_seen:
+            self._target_seen, self._target_since = t, self._clock
+            return False
+        if self._clock - self._target_since < 0.5 or self._tried == t:
+            return False
+        self._tried = t
+        return True
+
     def __call__(self, scene, h):
         self.elapsed += h
+        self._clock += h
         if self._reconf is not None:  # going to a fresh solution in joint space (by its waypoints)
             points, t, durations, goal, gq = self._reconf
             t += h
@@ -779,7 +796,8 @@ class ArmController:
                 self.q_prev, self.q_next = self.q_next, q
                 self.good = (list(self.motion.position), self.motion.quat.copy())
                 self.reachable, self.blocked = True, None
-            elif self.reconfigure and self.seeds is not None and self._start_reconfiguration():
+            elif ((self.reconfigure or self._settled_target()) and self.seeds is not None and
+                  self._start_reconfiguration()):
                 m = self.motion
                 m.position, m.quat = list(self.good[0]), self.good[1].copy()
                 m.velocity, m.omega = [0.0, 0.0, 0.0], 0.0
@@ -1810,7 +1828,9 @@ def createScene():
             else:
                 # A Fin Ray finger hanging from the jaw: the front flank (its gripping face) and the back flank, each
                 # a chain of n hinged segments, meeting at the tip; ribs across, pivoted on the front flank and
-                # pinned to the back flank. Pressed anywhere on its front, the tip curls round the item.
+                # pinned to the back flank (the ribs' pivots as stiff as the flanks' hinges: moulded in one piece,
+                # they keep a hard squeeze from flipping the flanks across). Pressed anywhere on its front, the tip curls
+                # round the item.
                 n_fr = 6
                 Lf = max(float(P['finray_length']), 20.0) * MM
                 wb = max(float(P['finray_base']), 5.0) * MM
@@ -1842,7 +1862,7 @@ def createScene():
                             if i < n_fr:  # the rib from this segment's end (pivoted) to the back flank
                                 rib = Qb[i] - Pf[i]
                                 gripper += [f'<body name="{name}R{i}" pos="{_v(seg)}">',
-                                            f'<joint name="{name}R{i}" type="hinge" axis="{_v(t)}" damping="0.0005" '
+                                            f'<joint name="{name}R{i}" type="hinge" axis="{_v(t)}" stiffness="{k_fr:.9g}" damping="{0.02 * k_fr:.9g}" '
                                             f'armature="1e-6"/>',
                                             f'<geom type="capsule" fromto="0 0 0 {_v(rib)}" size="0.001" mass="0.001" '
                                             f'contype="0" conaffinity="0"/>', '</body>']
@@ -2571,6 +2591,10 @@ def createScene():
     if gkind.startswith('softgripping'):
         pressure.idle = -max(float(P['sg_open_vacuum']), 0.0) * 1e3
     all_hinges = hinge_names + side_names
+    # (and a Fin Ray finger's joints, its flanks' and ribs': back to the shape it was built in, if a hard squeeze
+    # has flipped part of it)
+    all_hinges += [n for n in (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(model.njnt))
+                   if n and re.fullmatch(r'jaw\d+[FBR]\d+', n)]
     repair = Repair([int(model.jnt_qposadr[jnt(n)]) for n in all_hinges],
                     [int(model.jnt_dofadr[jnt(n)]) for n in all_hinges], arm, arm_qpos, arm_dofs)
     # ---- the automatic stocking (Stock all): its plan

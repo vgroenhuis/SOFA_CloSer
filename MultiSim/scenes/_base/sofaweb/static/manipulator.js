@@ -28,6 +28,16 @@
 //  - Home (key H): the target back to its controls' defaults; with `home`
 //    (a button control) the scene does it itself (e.g. an arm going back to
 //    its start configuration in joint space, whatever pose it's stuck in).
+//  - A 3Dconnexion SpaceMouse (WebHID: Chrome, Edge), connected with its
+//    button in the toolbar: pushing, pulling and lifting the cap move the
+//    target (as seen from the camera, at a speed proportional to how far),
+//    tilting tilts it, twisting turns it; the left button grips or lets go,
+//    the right one switches to driving the vehicle (`drive`) and back, or
+//    (without a vehicle) goes home; or (its settings) left opens and right
+//    closes a step, held on, all the way, both together switch. Only in the
+//    page that has the focus.
+//  - A grip slider: how far closed (rigid jaws, `grip.gap`: their gap; else
+//    the grip pressure).
 //  - `pick`: one click (or tap) on a model it names (e.g. a grocery item)
 //    sends the clicked point to its x, y, z controls and presses its `go`
 //    button (the scene acts on what's there, e.g. stocks the item); a
@@ -40,6 +50,7 @@
 
 import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { createSpaceMouse, spaceMouseSupported } from "./spacemouse.js";
 
 const DEG = Math.PI / 180;
 const STATUS_HOLD_MS = 900; // a key just sent ignores the (older) status values for this long
@@ -190,6 +201,153 @@ export function createManipulator(ctx, spec, controlSpecs) {
 	const homeKey = spec.home && byKey.get(spec.home)?.type === "button" ? spec.home : null;
 	const homeBtn = button("⌂ Home", spec.homeTitle || "Back to the start pose (keyboard: H)", goHome);
 	const gripBtn = grip ? button(grip.label || "Grip", "Close the fingers / let go (keyboard: Space)", toggleGrip, "") : null;
+	// The grip slider: how far closed. Rigid jaws (`grip.gap`, while the scene's scalar `grip.gapMax` is above 0):
+	// the gap they're driven to (closed further than an item, they squeeze it, harder the further); otherwise the
+	// grip pressure. "Closure": 0 open .. 1 closed (the jaws touching, or the Grip button's pressure).
+	const gapKey = grip?.gap && byKey.has(grip.gap) ? grip.gap : null;
+	if (gapKey) values[gapKey] = Number(byKey.get(gapKey).default ?? 0);
+	const gripFull = grip ? Number(grip.on) : 1;
+	const pressureMax = grip ? Number(byKey.get(grip.key)?.max ?? grip.on) : 1;
+	function jawSpan() { // the widest gap (0: no jaws)
+		if (!gapKey) return 0;
+		const v = Number((ctx.scalars() || {})[grip.gapMax]);
+		return Number.isFinite(v) && v > 0 ? v : 0;
+	}
+	function closure() {
+		const span = jawSpan();
+		if (span) return gripOn() ? 1 : 1 - Math.min(values[gapKey], span) / span;
+		return values[grip.key] / gripFull;
+	}
+	function setClosure(c) {
+		const span = jawSpan();
+		if (span) {
+			c = Math.min(Math.max(c, 0), 1);
+			const changes = { [gapKey]: (1 - c) * span };
+			if (gripOn()) changes[grip.key] = Number(grip.off ?? 0); // (the gap, not the force)
+			setValues(changes);
+		} else {
+			setValues({ [grip.key]: Math.min(Math.max(c * gripFull, 0), pressureMax) });
+		}
+	}
+	const sliderTop = () => (jawSpan() ? 1 : pressureMax / gripFull);
+	let gripSlider = null, gripLabel = null;
+	if (grip) {
+		const wrap = document.createElement("label");
+		wrap.className = "manip-grip";
+		gripLabel = document.createElement("span");
+		gripSlider = document.createElement("input");
+		Object.assign(gripSlider, { type: "range", min: 0, max: 1000, step: 1 });
+		gripSlider.setAttribute("aria-label", "How far the gripper is closed");
+		gripSlider.addEventListener("input", () => setClosure((Number(gripSlider.value) / 1000) * sliderTop()));
+		wrap.append(gripLabel, gripSlider);
+		bar.appendChild(wrap);
+	}
+
+	// The SpaceMouse: connect (the browser's device chooser); its button then shows its settings: what it steers
+	// (the gripper, or the vehicle) and what its two buttons do. It acts only while this browser tab has the focus
+	// (the viewer is in a frame: the whole page's), not in a tab in the background.
+	const pageFocused = () => {
+		try {
+			return document.visibilityState === "visible" && (window.top?.document?.hasFocus() ?? document.hasFocus());
+		} catch {
+			return document.hasFocus();
+		}
+	};
+	const SCHEMES = {
+		toggle: ["Grip / let go and switch", `Left: grip or let go. Right: ${driveSpec ? "switch between the gripper and driving" : "home"}.`],
+		gradual: ["Open / close gradually", `Left: open a little, right: close a little (jaws: their gap; fingers and cups: the pressure); hold one to keep going, all the way. Both together: ${driveSpec ? "switch between the gripper and driving" : "home"}.`],
+	};
+	let smScheme = "toggle";
+	try {
+		smScheme = SCHEMES[localStorage.getItem("sofaweb:spaceMouseButtons")] ? localStorage.getItem("sofaweb:spaceMouseButtons") : "toggle";
+	} catch {}
+	let smDrive = false; // driving the vehicle instead of moving the gripper
+	let smRamp = null; // a button held (gradual): { button, dir, since }
+	const smOther = () => {
+		if (driveSpec) smDrive = !smDrive;
+		else goHome();
+	};
+	const space = spaceMouseSupported() ? createSpaceMouse({
+		onButton: (b, down, all) => {
+			if (!down) {
+				if (smRamp?.button === b) smRamp = null;
+				return;
+			}
+			if (!usable || !pageFocused() || b > 1) return;
+			if (smScheme === "gradual" && grip) {
+				if ((all & 3) === 3) {
+					smRamp = null;
+					smOther();
+				} else {
+					const dir = b === 1 ? 1 : -1;
+					setClosure(Math.min(Math.max(closure() + 0.1 * dir, 0), Math.max(1, closure())));
+					smRamp = { button: b, dir, since: performance.now() };
+				}
+			} else if (b === 0) toggleGrip();
+			else smOther();
+			updateBar();
+		},
+		onChange: () => updateBar(),
+	}) : null;
+	let smPanel = null;
+	const smBtn = space ? button("SpaceMouse", "", async () => {
+		if (!space.connected) {
+			try {
+				await space.connect();
+			} catch (err) {
+				console.warn("SpaceMouse:", err);
+			}
+		} else {
+			smPanel.classList.toggle("hidden");
+		}
+		updateBar();
+	}) : null;
+	let smModeBtns = [];
+	let smNote = null;
+	if (space) {
+		smPanel = document.createElement("div");
+		smPanel.id = "manip-sm";
+		smPanel.className = "panel owner-only hidden";
+		const title = document.createElement("b");
+		title.textContent = "SpaceMouse";
+		smPanel.appendChild(title);
+		if (driveSpec) {
+			const modes = document.createElement("div");
+			modes.className = "manip-sm-row";
+			modes.append("Steers: ");
+			for (const [label, drive] of [["the gripper", false], ["the robot (driving)", true]]) {
+				const b = document.createElement("button");
+				Object.assign(b, { type: "button", className: "secondary manip-btn", textContent: label });
+				b.addEventListener("click", () => {
+					smDrive = drive;
+					updateBar();
+				});
+				modes.appendChild(b);
+				smModeBtns.push([b, drive]);
+			}
+			smPanel.appendChild(modes);
+		}
+		const row2 = document.createElement("label");
+		row2.className = "manip-sm-row";
+		row2.append("Buttons: ");
+		const sel = document.createElement("select");
+		for (const [key, [label]] of Object.entries(SCHEMES)) sel.add(new Option(label, key));
+		sel.value = smScheme;
+		sel.addEventListener("change", () => {
+			smScheme = sel.value;
+			smRamp = null;
+			try {
+				localStorage.setItem("sofaweb:spaceMouseButtons", smScheme);
+			} catch {}
+			updateBar();
+		});
+		row2.appendChild(sel);
+		smPanel.appendChild(row2);
+		smNote = document.createElement("div");
+		smNote.className = "manip-sm-note";
+		smPanel.appendChild(smNote);
+	}
+	space?.reconnect();
 	// The scene's own buttons (button controls, e.g. a repair): one press each.
 	const gated = []; // (buttons whose control has `enabled_when`: grayed out unless the running parameters fit)
 	for (const b of spec.buttons || []) {
@@ -239,11 +397,12 @@ export function createManipulator(ctx, spec, controlSpecs) {
 			? ` <b>Drive</b> the robot with the joystick on the left: ${how}.`
 			: ` <b>Drive</b> the robot with the joystick on the left (${how}), or the <b>arrow keys</b>${sideways ? " and <b>, .</b> to turn" : ""} (then WASD moves the gripper).`;
 	}
+	if (space && !coarse) hint.innerHTML += " A <b>SpaceMouse</b> works too (Chrome, Edge): connect it with its button in this bar.";
 	const pickSpec = spec.pick && spec.pick.models && byKey.has(spec.pick.go) ? spec.pick : null;
 	if (pickSpec?.title) hint.innerHTML += ` ${pickSpec.title}`;
 	const row = document.createElement("div");
 	row.id = "manip-row";
-	row.append(bar, hint);
+	row.append(bar, hint, ...(smPanel ? [smPanel] : []));
 	ctx.mount(row, height);
 	// The drive joystick: a pad with a knob; its offset is the forward speed (up) and the turn rate (left).
 	let pad = null;
@@ -373,6 +532,27 @@ export function createManipulator(ctx, spec, controlSpecs) {
 		turnBtn?.classList.toggle("active", mode === "rotate");
 		spaceBtn.textContent = gizmo.space === "world" ? "World axes" : "Gripper axes";
 		heightBtn.classList.toggle("active", heightDrag);
+		if (smBtn) {
+			smBtn.textContent = !space.connected ? "Connect SpaceMouse" : `SpaceMouse${driveSpec ? (smDrive ? ": driving" : ": gripper") : ""} ▾`;
+			smBtn.classList.toggle("active", space.connected);
+			smBtn.title = !space.connected
+				? "Steer with a 3Dconnexion SpaceMouse (USB or Bluetooth; Chrome or Edge): pick it in the browser's list once, it reconnects by itself after that."
+				: `${space.name}: push, pull and lift the cap to move the gripper (as seen from the camera), tilt it to tilt, twist it to turn. Click for its settings (what it steers, what its buttons do).`;
+			if (!space.connected) smPanel.classList.add("hidden");
+			for (const [b, drive] of smModeBtns) b.classList.toggle("active", smDrive === drive);
+			smNote.textContent = (smDrive ? "Push to drive, twist to turn. " : "Push, pull, lift: move; tilt: tilt; twist: turn. ") + SCHEMES[smScheme][1];
+		}
+		if (gripSlider) {
+			const span = jawSpan();
+			if (document.activeElement !== gripSlider) gripSlider.value = String(Math.round((closure() / sliderTop()) * 1000));
+			const unit = byKey.get(grip.key)?.unit || "";
+			gripLabel.textContent = span
+				? gripOn() ? "Jaws: squeezing" : `Jaws ${Math.round(Math.min(values[gapKey], span))} mm`
+				: `Grip ${Math.round(values[grip.key])}${unit ? " " + unit : ""}`;
+			gripSlider.parentElement.title = span
+				? "How far the jaws are closed: their gap. Closed further than the item between them, they squeeze it, harder the further."
+				: "How far the gripper is closed: its grip pressure (the Grip button: " + gripFull + (unit ? " " + unit : "") + ").";
+		}
 		if (gripBtn) {
 			gripBtn.textContent = gripOn() ? grip.releaseLabel || "Let go" : grip.label || "Grip";
 			gripBtn.classList.toggle("gripping", !!gripOn());
@@ -569,6 +749,7 @@ export function createManipulator(ctx, spec, controlSpecs) {
 	window.addEventListener("blur", () => held.clear());
 
 	let lastTick = performance.now();
+	let jogging = false; // (keys or the SpaceMouse moving the target)
 	const forward = new THREE.Vector3();
 	const right = new THREE.Vector3();
 	function tick() {
@@ -576,7 +757,20 @@ export function createManipulator(ctx, spec, controlSpecs) {
 		const dt = Math.min((now - lastTick) / 1000, 0.1);
 		lastTick = now;
 		drive(now);
-		if (!usable || ![...held].some((k) => JOG_KEYS.has(k)) || posKeys.length !== 3) return;
+		if (smRamp && usable && now - smRamp.since > 350) { // (a button held: on, all the way)
+			const c = closure();
+			const top = smRamp.dir > 0 ? Math.max(1, c) : 0;
+			setClosure(smRamp.dir > 0 ? Math.min(c + 1.2 * dt, top) : Math.max(c - 1.2 * dt, 0));
+		}
+		const sm = usable && !smDrive && pageFocused() ? space?.state() : null;
+		if (!usable || (!sm && ![...held].some((k) => JOG_KEYS.has(k))) || posKeys.length !== 3) {
+			jogging = false;
+			return;
+		}
+		// Starting to move while the target is out of reach (the red dot, the gripper waiting short of it): from
+		// where the gripper is, as grabbing it does, not from the far target.
+		if (!jogging && outOfReach()) targetToActual();
+		jogging = true;
 		const has = (...keys) => keys.some((k) => held.has(k) && JOG_KEYS.has(k));
 		const speed = spec.jogSpeed ?? 150; // control units per second
 		const camera = ctx.camera();
@@ -589,18 +783,41 @@ export function createManipulator(ctx, spec, controlSpecs) {
 			forward.applyQuaternion(inv);
 			right.applyQuaternion(inv);
 		}
-		const f = (has("arrowup", "w") ? 1 : 0) - (has("arrowdown", "s") ? 1 : 0);
-		const r = (has("arrowright", "d") ? 1 : 0) - (has("arrowleft", "a") ? 1 : 0);
-		const u = (has("r", "pageup") ? 1 : 0) - (has("f", "pagedown") ? 1 : 0);
-		const turn = (has("q") ? 1 : 0) - (has("e") ? 1 : 0);
+		let f = (has("arrowup", "w") ? 1 : 0) - (has("arrowdown", "s") ? 1 : 0);
+		let r = (has("arrowright", "d") ? 1 : 0) - (has("arrowleft", "a") ? 1 : 0);
+		let u = (has("r", "pageup") ? 1 : 0) - (has("f", "pagedown") ? 1 : 0);
+		let turn = (has("q") ? 1 : 0) - (has("e") ? 1 : 0);
 		const changes = {};
+		if (sm) {
+			// (a little faster than the keys at full deflection: it's proportional, so fine moves are easy)
+			const k = spec.spaceMouseSpeed ?? 1.6;
+			r += k * sm.move[0];
+			f += k * sm.move[1];
+			u += k * sm.move[2];
+			if (rotKeys.length === 3 && (sm.turn[0] || sm.turn[1])) {
+				// Tilting: a turn about the camera's right and forward axes (in the target's frame), added to the
+				// target's rotation; twisting: its yaw (below), as with Q / E.
+				const rate = (spec.spaceMouseTilt ?? 45) * DEG * dt;
+				const w = new THREE.Vector3()
+					.addScaledVector(right, sm.turn[0])
+					.addScaledVector(forward, sm.turn[1]);
+				const angle = w.length() * rate;
+				const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(values[rotKeys[0]] * DEG, values[rotKeys[1]] * DEG, values[rotKeys[2]] * DEG, "ZYX"));
+				q.premultiply(new THREE.Quaternion().setFromAxisAngle(w.normalize(), angle));
+				const e = new THREE.Euler().setFromQuaternion(q, "ZYX");
+				changes[rotKeys[0]] = e.x / DEG;
+				changes[rotKeys[1]] = e.y / DEG;
+				changes[rotKeys[2]] = e.z / DEG;
+			}
+			turn += (spec.spaceMouseTurn ?? 1.5) * sm.turn[2];
+		}
 		if (f || r) {
 			changes[posKeys[0]] = values[posKeys[0]] + (forward.x * f + right.x * r) * speed * dt;
 			changes[posKeys[1]] = values[posKeys[1]] + (forward.y * f + right.y * r) * speed * dt;
 		}
 		if (u) changes[posKeys[2]] = values[posKeys[2]] + u * speed * dt;
 		if (turn && rotKeys.length === 3) {
-			let yaw = values[rotKeys[2]] + turn * (spec.jogTurn ?? 60) * dt;
+			let yaw = (changes[rotKeys[2]] ?? values[rotKeys[2]]) + turn * (spec.jogTurn ?? 60) * dt;
 			if (yaw > 180) yaw -= 360;
 			if (yaw < -180) yaw += 360;
 			changes[rotKeys[2]] = yaw;
@@ -617,7 +834,12 @@ export function createManipulator(ctx, spec, controlSpecs) {
 		let f = 0, sv = 0, t = 0;
 		const key = (k) => (held.has(k) ? 1 : 0);
 		if (usable) {
-			if (padOffset) {
+			const sm = smDrive && pageFocused() ? space?.state() : null;
+			if (sm) {
+				f = Math.max(-1, Math.min(1, sm.move[1]));
+				if (sideways) sv = Math.max(-1, Math.min(1, -sm.move[0]));
+				t = Math.max(-1, Math.min(1, sm.turn[2] + (sideways ? 0 : -sm.move[0])));
+			} else if (padOffset) {
 				f = -padOffset[1];
 				if (sideways) sv = -padOffset[0];
 				else t = -padOffset[0];
@@ -626,7 +848,7 @@ export function createManipulator(ctx, spec, controlSpecs) {
 				if (sideways) sv = key("arrowleft") - key("arrowright");
 				else t = key("arrowleft") - key("arrowright");
 			}
-			if (sideways) t = turnHeld || key(",") - key(".");
+			if (sideways && !(smDrive && space?.state())) t = turnHeld || key(",") - key(".");
 		}
 		// A little dead zone, so a thumb on the joystick doesn't creep.
 		const dz = (v) => (Math.abs(v) < 0.08 ? 0 : v);
@@ -669,6 +891,13 @@ export function createManipulator(ctx, spec, controlSpecs) {
 
 	function frame() {
 		gizmo.camera = ctx.camera();
+		if (gapKey && grip.gapNow && performance.now() - (sentAt.get(gapKey) ?? -1e9) > STATUS_HOLD_MS) {
+			const v = Number((ctx.scalars() || {})[grip.gapNow]);
+			if (Number.isFinite(v) && Math.abs(v - values[gapKey]) > 0.5) {
+				values[gapKey] = v;
+				updateBar();
+			}
+		}
 		placeFrame();
 		updateGated();
 		if (spec.reach) {

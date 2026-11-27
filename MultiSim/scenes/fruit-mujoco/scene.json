@@ -1,0 +1,10 @@
+{
+	"title": "Fruit shelf (MuJoCo)",
+	"group": "realshelves",
+	"description": "Gripper 7's robot shop assistant at a real supermarket's fruit display, modelled from photos: tilted crates of melons, mangos, kiwis, grape punnets and nets of mandarins and oranges, and a top shelf of citrus, pineapples and pomegranates; 361 pieces of fruit, punnets and nets, each a body of its own with its skin from the photos.",
+	"thumbnail": "docs/thumbnail.jpg",
+	"port": 8000,
+	"cpus": 1.0,
+	"memory": "1g",
+	"visibility": "public"
+}

@@ -1,0 +1,26 @@
+{
+  "_about": [
+    "Placeholder physics for the fruit display (fruit_shelf/): estimates, not measured.",
+    "Each unit's mass is its product's in fruit_shelf/catalog.py (a net: all its fruit together), unless 'products'",
+    "gives one, e.g. \"mango\": {\"mass\": 0.5, \"friction\": 0.7} (kg; MuJoCo's sliding friction coefficient).",
+    "'friction': the fruit's default. Round fruit (spheres, ellipsoids) also has rolling friction (the parameter",
+    "rolling_friction). 'fixtures': the friction of the display's parts (crates, the beds under them, the top shelf,",
+    "the plinth)."
+  ],
+  "friction": 0.6,
+  "products": {
+    "grapes_red": {"friction": 0.4},
+    "grapes_crisp": {"friction": 0.4},
+    "kiwi_gold_pack": {"friction": 0.4},
+    "passion": {"friction": 0.5},
+    "coconut": {"friction": 0.8},
+    "pineapple": {"friction": 0.9},
+    "mandarin_net": {"friction": 0.7},
+    "pers_net": {"friction": 0.7},
+    "hand_net": {"friction": 0.7},
+    "lemon_net": {"friction": 0.7},
+    "lime_net_bio": {"friction": 0.7},
+    "orange_net_bio": {"friction": 0.7}
+  },
+  "fixtures": {"crate": 0.5, "bed": 0.5, "shelf": 0.4, "plinth": 0.5}
+}

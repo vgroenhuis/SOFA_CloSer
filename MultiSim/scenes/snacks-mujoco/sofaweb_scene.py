@@ -38,6 +38,8 @@ class _Probes:
             values["bend_min"], values["bend_max"] = min(bends), max(bends)
         jaws = root.getObject("Jaws")
         values["opening"] = jaws.opening(data) * 1000.0 if jaws is not None else 0.0
+        values["jaw_max"] = 2000.0 * jaws.stroke if jaws is not None else 0.0  # (0: no jaws)
+        values["jaw_target"] = 2000.0 * min(jaws.open_to, jaws.stroke) if jaws is not None else 0.0
         f, pid = build["flange_id"], build["platform_id"]
         R = data.xmat[pid].reshape(3, 3)
         base = data.xpos[pid]
@@ -112,6 +114,18 @@ def _control_pressure(root, value):
     if abs(float(value) * 1000.0 - _ramp(root).targetPressure) > 1.0:
         _user(root)
     _ramp(root).targetPressure = float(value) * 1000.0
+
+
+def _control_jaw_gap(root, value):
+    """Rigid jaws only: the gap they're driven to while the grip pressure is off (mm). Closed further than what's
+    between them, they squeeze it, harder the further (up to their force)."""
+    jaws = root.getObject("Jaws")
+    if jaws is None:
+        return
+    half = max(min(float(value) * 5e-4, jaws.stroke), 0.0)
+    if abs(half - jaws.open_to) > 2e-4:
+        _user(root)
+    jaws.open_to = half
 
 
 def _control_position(axis):
@@ -403,6 +417,11 @@ CONFIG = SceneConfig(
          "default": 0, "unit": "kPa", "digits": 0, "apply": _control_pressure,
          "description": "The soft fingers' pressure; with rigid jaws their force (Jaw force at 100), with the suction "
                         "cup the vacuum (full at 80). The Grip button: 80."},
+        {"key": "jaw_gap", "label": "Jaw gap", "type": "slider", "min": 0, "max": 250, "step": 1, "default": 110,
+         "unit": "mm", "digits": 0, "apply": _control_jaw_gap,
+         "description": "Rigid jaws only: how far apart they're driven while the grip pressure is 0. Closed further "
+                        "than the item between them is wide, they squeeze it, harder the further (up to the jaw "
+                        "force)."},
         {"key": "drive_forward", "label": "Drive forward", "type": "slider", "wide": True, "deadman": True,
          "min": -0.5, "max": 0.5, "step": 0.01, "default": 0, "unit": "m/s", "digits": 2,
          "apply": _control_drive("forward"),
@@ -464,7 +483,8 @@ CONFIG = SceneConfig(
                           "carts); ⟲ ⟳ turn it"},
         "reach": "ik_ok",
         "home": "home",
-        "grip": {"key": "pressure", "on": 80, "off": 0, "label": "Grip", "releaseLabel": "Let go"},
+        "grip": {"key": "pressure", "on": 80, "off": 0, "label": "Grip", "releaseLabel": "Let go",
+                 "gap": "jaw_gap", "gapMax": "jaw_max", "gapNow": "jaw_target"},
         "models": r"(^|/)bodies/(visu|base_layer|tips|joint_marks|trunk|rail|jaws|jaw_pads|cup|cup_stem|finray_[FBR]|mia_fingers|mia_joints|skin/[^/]+)/visual$",
         "jogSpeed": 150, "jogTurn": 60,
         "buttons": [{"key": "stock_all", "label": "Stock all", "title": "The robot swaps the crate's packages in at the "
